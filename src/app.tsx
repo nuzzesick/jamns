@@ -1,7 +1,7 @@
 import React from "react";
 import { Box, Text, useInput } from "ink";
 import { useNavigation } from "./hooks/useNavigation.js";
-import { Home, Search, SearchResults, MediaDetail } from "./screens/index.js";
+import { Home, Search, SearchResults, MediaDetail, QualitySelect } from "./screens/index.js";
 import type { Navigation } from "./hooks/useNavigation.js";
 
 export function App() {
@@ -31,6 +31,15 @@ export function App() {
             nav={nav}
             tmdbId={params.tmdbId}
             mediaType={params.mediaType}
+          />
+        );
+
+      case "qualitySelect":
+        return (
+          <QualitySelect
+            nav={nav}
+            torrents={params.torrents ?? []}
+            mediaTitle={params.mediaTitle ?? ""}
           />
         );
 

@@ -118,8 +118,10 @@ export const tmdb = {
     const data = await tmdbFetch<any>(`/movie/${tmdbId}`, {
       append_to_response: "credits",
     });
+    const base = mapMediaResult(data, "movie");
     return {
-      ...mapMediaResult(data, "movie"),
+      ...base,
+      mediaType: "movie" as const,
       runtime: data.runtime,
       imdbId: data.imdb_id,
       tagline: data.tagline ?? "",
@@ -151,8 +153,10 @@ export const tmdb = {
     const data = await tmdbFetch<any>(`/tv/${tmdbId}`, {
       append_to_response: "credits",
     });
+    const base = mapMediaResult(data, "tv");
     return {
-      ...mapMediaResult(data, "tv"),
+      ...base,
+      mediaType: "tv" as const,
       numberOfSeasons: data.number_of_seasons ?? 0,
       numberOfEpisodes: data.number_of_episodes ?? 0,
       episodeRunTime: data.episode_run_time ?? [],

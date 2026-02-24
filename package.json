@@ -23,6 +23,7 @@
   "dependencies": {
     "@inkjs/ui": "^2.0.0",
     "@prisma/client": "^7.4.1",
+    "cheerio": "^1.2.0",
     "ink": "^6.8.0",
     "ink-big-text": "^2.0.0",
     "ink-gradient": "^4.0.0",

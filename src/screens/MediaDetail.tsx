@@ -2,12 +2,14 @@ import React, { useEffect, useState } from "react";
 import { Box, Text, useInput } from "ink";
 import { Spinner, ProviderList } from "../components/index.js";
 import { tmdb } from "../services/index.js";
+import { torrentService } from "../services/torrent.service.js";
 import { formatRating, formatRuntime, truncate } from "../utils/format.js";
 import type { Navigation } from "../hooks/useNavigation.js";
 import type {
   MovieDetails,
   TvShowDetails,
   WatchProviders,
+  TorrentResult,
 } from "../types/index.js";
 
 interface MediaDetailProps {
@@ -21,9 +23,12 @@ type Details = MovieDetails | TvShowDetails;
 export function MediaDetail({ nav, tmdbId, mediaType }: MediaDetailProps) {
   const [details, setDetails] = useState<Details | null>(null);
   const [providers, setProviders] = useState<WatchProviders | null>(null);
+  const [torrents, setTorrents] = useState<TorrentResult[]>([]);
   const [loading, setLoading] = useState(true);
+  const [torrentLoading, setTorrentLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
+  // Load details and providers
   useEffect(() => {
     let cancelled = false;
     (async () => {
@@ -38,20 +43,50 @@ export function MediaDetail({ nav, tmdbId, mediaType }: MediaDetailProps) {
           setDetails(det);
           setProviders(prov);
           setLoading(false);
+
+          // Now search for torrents with the title info
+          searchTorrents(det);
         }
       } catch (err: any) {
         if (!cancelled) {
           setError(err.message ?? "Failed to load details");
           setLoading(false);
+          setTorrentLoading(false);
         }
       }
     })();
     return () => { cancelled = true; };
   }, [tmdbId, mediaType]);
 
+  const searchTorrents = async (det: Details) => {
+    try {
+      let results: TorrentResult[];
+      if (mediaType === "movie") {
+        const movie = det as MovieDetails;
+        results = await torrentService.searchMovie(det.title, {
+          year: det.year ?? undefined,
+          imdbId: movie.imdbId ?? undefined,
+        });
+      } else {
+        results = await torrentService.searchTv(det.title);
+      }
+      setTorrents(results);
+    } catch {
+      // Torrent search failure is non-fatal
+    } finally {
+      setTorrentLoading(false);
+    }
+  };
+
   useInput((input, key) => {
     if (key.escape || input === "b") {
       nav.pop();
+    }
+    if (input === "t" && torrents.length > 0 && details) {
+      nav.push("qualitySelect", {
+        torrents,
+        mediaTitle: details.title,
+      });
     }
   });
 
@@ -77,6 +112,19 @@ export function MediaDetail({ nav, tmdbId, mediaType }: MediaDetailProps) {
   const tvShow = !isMovie ? (details as TvShowDetails) : null;
   const directors = details.credits.crew.filter((c) => c.job === "Director");
   const topCast = details.credits.cast.slice(0, 5);
+
+  // Summarize torrent quality tiers
+  const qualitySummary = () => {
+    if (torrentLoading) return null;
+    if (torrents.length === 0) return null;
+    const groups = torrentService.groupByQuality(torrents);
+    const parts: string[] = [];
+    if (groups["4K"].length > 0) parts.push(`4K (${groups["4K"].length})`);
+    if (groups["1080p"].length > 0) parts.push(`1080p (${groups["1080p"].length})`);
+    if (groups["720p"].length > 0) parts.push(`720p (${groups["720p"].length})`);
+    if (groups["480p"].length > 0) parts.push(`480p (${groups["480p"].length})`);
+    return parts.join(" | ");
+  };
 
   return (
     <Box flexDirection="column" paddingLeft={2}>
@@ -151,25 +199,48 @@ export function MediaDetail({ nav, tmdbId, mediaType }: MediaDetailProps) {
         {providers && <ProviderList providers={providers} />}
       </Box>
 
-      {/* Torrent section placeholder */}
+      {/* Torrent Options */}
       <Box
         flexDirection="column"
         marginTop={1}
         borderStyle="single"
-        borderColor="gray"
+        borderColor={torrents.length > 0 ? "yellow" : "gray"}
         paddingX={1}
         paddingY={0}
       >
-        <Text bold dimColor>
+        <Text bold color={torrents.length > 0 ? "yellow" : undefined} dimColor={torrents.length === 0}>
           Torrent Options
         </Text>
-        <Text dimColor>Coming in Phase 2...</Text>
+        {torrentLoading ? (
+          <Spinner label="Searching torrents..." />
+        ) : torrents.length === 0 ? (
+          <Text dimColor>No torrents found.</Text>
+        ) : (
+          <Box flexDirection="column">
+            <Text>
+              {torrents.length} torrent{torrents.length !== 1 ? "s" : ""} found
+              {qualitySummary() ? ` - ${qualitySummary()}` : ""}
+            </Text>
+            {/* Show top 3 as preview */}
+            {torrents.slice(0, 3).map((t, i) => (
+              <Box key={t.infoHash || i} paddingLeft={1}>
+                <Text dimColor>
+                  {t.quality !== "unknown" ? `[${t.quality}]` : ""} {truncate(t.title, 50)} - {t.seeds} seeds - {t.size}
+                </Text>
+              </Box>
+            ))}
+            {torrents.length > 3 && (
+              <Text dimColor>  ...and {torrents.length - 3} more</Text>
+            )}
+          </Box>
+        )}
       </Box>
 
       {/* Controls */}
       <Box marginTop={1}>
         <Text dimColor>
           Esc to go back
+          {torrents.length > 0 ? " | t to browse torrents" : ""}
         </Text>
       </Box>
     </Box>
