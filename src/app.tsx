@@ -1,8 +1,19 @@
 import React from "react";
-import { Box, Text, useInput } from "ink";
+import { Box, Text } from "ink";
 import { useNavigation } from "./hooks/useNavigation.js";
-import { Home, Search, SearchResults, MediaDetail, QualitySelect, Player, AIChat, Trending } from "./screens/index.js";
-import type { Navigation } from "./hooks/useNavigation.js";
+import {
+  Home,
+  Search,
+  SearchResults,
+  MediaDetail,
+  QualitySelect,
+  Player,
+  AIChat,
+  Trending,
+  WatchHistory,
+  Watchlist,
+  Settings,
+} from "./screens/index.js";
 
 export function App() {
   const nav = useNavigation("home");
@@ -59,11 +70,14 @@ export function App() {
       case "aiChat":
         return <AIChat nav={nav} />;
 
-      // Placeholder screens for features not yet implemented
-      case "watchlist":
       case "watchHistory":
+        return <WatchHistory nav={nav} />;
+
+      case "watchlist":
+        return <Watchlist nav={nav} />;
+
       case "settings":
-        return <PlaceholderScreen name={screen} nav={nav} />;
+        return <Settings nav={nav} />;
 
       default:
         return <Text color="red">Unknown screen: {screen}</Text>;
@@ -71,19 +85,4 @@ export function App() {
   };
 
   return <Box flexDirection="column">{renderScreen()}</Box>;
-}
-
-function PlaceholderScreen({ name, nav }: { name: string; nav: Navigation }) {
-  useInput((_input, key) => {
-    if (key.escape) nav.pop();
-  });
-
-  return (
-    <Box flexDirection="column" paddingLeft={2}>
-      <Text bold color="yellow">
-        {name.charAt(0).toUpperCase() + name.slice(1)}
-      </Text>
-      <Text dimColor>Coming soon... Press Esc to go back.</Text>
-    </Box>
-  );
 }

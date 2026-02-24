@@ -6,3 +6,6 @@ export { QualitySelect } from "./QualitySelect.js";
 export { Player } from "./Player.js";
 export { AIChat } from "./AIChat.js";
 export { Trending } from "./Trending.js";
+export { WatchHistory } from "./WatchHistory.js";
+export { Watchlist } from "./Watchlist.js";
+export { Settings } from "./Settings.js";
