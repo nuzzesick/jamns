@@ -1,7 +1,7 @@
 import React from "react";
 import { Box, Text, useInput } from "ink";
 import { useNavigation } from "./hooks/useNavigation.js";
-import { Home, Search, SearchResults, MediaDetail, QualitySelect, Player } from "./screens/index.js";
+import { Home, Search, SearchResults, MediaDetail, QualitySelect, Player, AIChat, Trending } from "./screens/index.js";
 import type { Navigation } from "./hooks/useNavigation.js";
 
 export function App() {
@@ -53,9 +53,13 @@ export function App() {
           />
         );
 
-      // Placeholder screens for features not yet implemented
       case "trending":
+        return <Trending nav={nav} />;
+
       case "aiChat":
+        return <AIChat nav={nav} />;
+
+      // Placeholder screens for features not yet implemented
       case "watchlist":
       case "watchHistory":
       case "settings":
