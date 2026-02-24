@@ -1,7 +1,7 @@
 import React from "react";
 import { Box, Text, useInput } from "ink";
 import { useNavigation } from "./hooks/useNavigation.js";
-import { Home, Search, SearchResults, MediaDetail, QualitySelect } from "./screens/index.js";
+import { Home, Search, SearchResults, MediaDetail, QualitySelect, Player } from "./screens/index.js";
 import type { Navigation } from "./hooks/useNavigation.js";
 
 export function App() {
@@ -40,6 +40,16 @@ export function App() {
             nav={nav}
             torrents={params.torrents ?? []}
             mediaTitle={params.mediaTitle ?? ""}
+          />
+        );
+
+      case "player":
+        return (
+          <Player
+            nav={nav}
+            magnetUri={params.magnetUri ?? ""}
+            mediaTitle={params.mediaTitle ?? ""}
+            quality={params.quality ?? ""}
           />
         );
 
