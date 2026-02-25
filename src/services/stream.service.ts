@@ -1,10 +1,7 @@
-import WebTorrent from "webtorrent";
-import { readFileSync } from "fs";
+import { spawn } from "child_process";
 import { join, dirname } from "path";
 import { fileURLToPath } from "url";
 import open from "open";
-
-const VIDEO_EXTENSIONS = [".mp4", ".mkv", ".avi", ".webm", ".mov", ".m4v"];
 
 export interface StreamStatus {
   state: "connecting" | "buffering" | "streaming" | "done" | "error";
@@ -19,184 +16,194 @@ export interface StreamStatus {
   total: number;
   timeRemaining: number;
   streamUrl: string;
+  lanPlayerUrl: string;
   ready: boolean;
+  castDevice: string | null;
+}
+
+export interface CastDevice {
+  id: string;
+  name: string;
+  protocol: "dlna" | "chromecast";
+  address: string;
 }
 
 type StatusCallback = (status: StreamStatus) => void;
 type EventCallback = () => void;
 type ErrorCallback = (error: Error) => void;
+type CastDevicesCallback = (devices: CastDevice[]) => void;
+type CastStartedCallback = (deviceName: string) => void;
 
-let client: any = null;
-let httpServer: any = null;
+let worker: ReturnType<typeof spawn> | null = null;
 let currentStatus: StreamStatus | null = null;
-let statusInterval: ReturnType<typeof setInterval> | null = null;
 
 const listeners = {
   onReady: [] as EventCallback[],
   onProgress: [] as StatusCallback[],
   onError: [] as ErrorCallback[],
   onDone: [] as EventCallback[],
+  onCastDevices: [] as CastDevicesCallback[],
+  onCastStarted: [] as CastStartedCallback[],
+  onCastStopped: [] as EventCallback[],
+  onCastError: [] as ErrorCallback[],
 };
 
-function getPlayerHtml(streamUrl: string, subtitleUrl?: string): string {
-  try {
-    const dir = dirname(fileURLToPath(import.meta.url));
-    let html = readFileSync(join(dir, "../player/index.html"), "utf-8");
-    html = html.replace("{{STREAM_URL}}", streamUrl);
-    html = html.replace("{{SUBTITLE_URL}}", subtitleUrl ?? "");
-    html = html.replace(
-      "{{SUBTITLE_TRACK}}",
-      subtitleUrl
-        ? `<track kind="subtitles" src="${subtitleUrl}" srclang="en" label="English" default>`
-        : "",
-    );
-    return html;
-  } catch {
-    return `<!DOCTYPE html>
-<html><head><title>Jamns Player</title>
-<style>body{margin:0;background:#000;display:flex;align-items:center;justify-content:center;height:100vh}
-video{max-width:100%;max-height:100vh}</style></head>
-<body><video src="${streamUrl}" autoplay controls>${subtitleUrl ? `<track kind="subtitles" src="${subtitleUrl}" default>` : ""}</video></body></html>`;
+function sendToWorker(msg: object) {
+  if (worker?.stdin?.writable) {
+    worker.stdin.write(JSON.stringify(msg) + "\n");
   }
 }
 
-function findVideoFile(torrent: any): any | null {
-  let best: any = null;
-  for (const file of torrent.files) {
-    const ext = file.name.substring(file.name.lastIndexOf(".")).toLowerCase();
-    if (VIDEO_EXTENSIONS.includes(ext)) {
-      if (!best || file.length > best.length) {
-        best = file;
-      }
-    }
+function handleWorkerMessage(msg: any) {
+  if (!currentStatus) return;
+
+  switch (msg.type) {
+    case "started":
+      currentStatus.infoHash = msg.infoHash;
+      currentStatus.name = msg.name;
+      currentStatus.total = msg.total;
+      currentStatus.streamUrl = msg.playerUrl;
+      currentStatus.lanPlayerUrl = msg.lanPlayerUrl || "";
+      currentStatus.state = "buffering";
+      listeners.onProgress.forEach((cb) => cb({ ...currentStatus! }));
+      break;
+
+    case "progress":
+      currentStatus.progress = msg.progress;
+      currentStatus.downloadSpeed = msg.downloadSpeed;
+      currentStatus.uploadSpeed = msg.uploadSpeed;
+      currentStatus.peers = msg.peers;
+      currentStatus.downloaded = msg.downloaded;
+      currentStatus.timeRemaining = msg.timeRemaining;
+      listeners.onProgress.forEach((cb) => cb({ ...currentStatus! }));
+      break;
+
+    case "ready":
+      currentStatus.state = "streaming";
+      currentStatus.ready = true;
+      listeners.onReady.forEach((cb) => cb());
+      open(msg.playerUrl).catch(() => {});
+      break;
+
+    case "done":
+      currentStatus.state = "done";
+      currentStatus.progress = 1;
+      listeners.onDone.forEach((cb) => cb());
+      break;
+
+    case "error":
+      currentStatus.state = "error";
+      listeners.onError.forEach((cb) => cb(new Error(msg.error)));
+      break;
+
+    case "cast_devices":
+      listeners.onCastDevices.forEach((cb) => cb(msg.devices));
+      break;
+
+    case "cast_started":
+      if (currentStatus) currentStatus.castDevice = msg.deviceName;
+      listeners.onCastStarted.forEach((cb) => cb(msg.deviceName));
+      listeners.onProgress.forEach((cb) => cb({ ...currentStatus! }));
+      break;
+
+    case "cast_stopped":
+      if (currentStatus) currentStatus.castDevice = null;
+      listeners.onCastStopped.forEach((cb) => cb());
+      listeners.onProgress.forEach((cb) => cb({ ...currentStatus! }));
+      break;
+
+    case "cast_error":
+      listeners.onCastError.forEach((cb) => cb(new Error(msg.error)));
+      break;
   }
-  return best;
 }
 
 export const streamService = {
   async startStream(
     magnetUri: string,
-    opts?: { subtitlePath?: string; autoOpen?: boolean },
+    _opts?: { subtitlePath?: string; autoOpen?: boolean },
   ): Promise<StreamStatus> {
     await this.stop();
 
-    return new Promise((resolve, reject) => {
-      client = new WebTorrent();
+    const dir = dirname(fileURLToPath(import.meta.url));
+    const workerPath = join(dir, "stream-worker.mjs");
 
-      currentStatus = {
-        state: "connecting",
-        magnetUri,
-        infoHash: "",
-        name: "",
-        progress: 0,
-        downloadSpeed: 0,
-        uploadSpeed: 0,
-        peers: 0,
-        downloaded: 0,
-        total: 0,
-        timeRemaining: Infinity,
-        streamUrl: "",
-        ready: false,
-      };
+    currentStatus = {
+      state: "connecting",
+      magnetUri,
+      infoHash: "",
+      name: "",
+      progress: 0,
+      downloadSpeed: 0,
+      uploadSpeed: 0,
+      peers: 0,
+      downloaded: 0,
+      total: 0,
+      timeRemaining: Infinity,
+      streamUrl: "",
+      lanPlayerUrl: "",
+      ready: false,
+      castDevice: null,
+    };
 
-      client.add(magnetUri, (torrent: any) => {
-        const videoFile = findVideoFile(torrent);
-        if (!videoFile) {
-          const err = new Error("No video file found in torrent");
-          currentStatus!.state = "error";
-          listeners.onError.forEach((cb) => cb(err));
-          reject(err);
-          return;
-        }
+    // Spawn Node.js subprocess for WebTorrent (Bun doesn't support libuv timers)
+    worker = spawn("node", [workerPath], {
+      stdio: ["pipe", "pipe", "pipe"],
+    });
 
-        currentStatus!.infoHash = torrent.infoHash;
-        currentStatus!.name = videoFile.name;
-        currentStatus!.total = videoFile.length;
-        currentStatus!.state = "buffering";
+    let buffer = "";
+    worker.stdout!.setEncoding("utf-8");
+    worker.stdout!.on("data", (chunk: string) => {
+      buffer += chunk;
+      const lines = buffer.split("\n");
+      buffer = lines.pop() || "";
 
-        const fileIndex = torrent.files.indexOf(videoFile);
+      for (const line of lines) {
+        if (!line.trim()) continue;
+        try {
+          handleWorkerMessage(JSON.parse(line));
+        } catch {}
+      }
+    });
 
-        // Use WebTorrent's built-in createServer
-        const server = torrent.createServer();
-        httpServer = server;
-
-        server.listen(0, () => {
-          const port = server.address().port;
-          // WebTorrent's server serves files at /{torrentIndex}/{fileIndex}
-          const rawStreamUrl = `/0/${fileIndex}`;
-          const playerUrl = `http://localhost:${port}`;
-          currentStatus!.streamUrl = playerUrl;
-
-          // Intercept requests to add our player page
-          const originalListeners = server.listeners("request").slice();
-          server.removeAllListeners("request");
-          server.on("request", (req: any, res: any) => {
-            const url = req.url ?? "/";
-
-            if (url === "/" || url === "/player") {
-              const html = getPlayerHtml(rawStreamUrl);
-              res.writeHead(200, {
-                "Content-Type": "text/html",
-                "Content-Length": Buffer.byteLength(html),
-              });
-              res.end(html);
-              return;
-            }
-
-            // Delegate to WebTorrent's handler for video streaming
-            for (const listener of originalListeners) {
-              (listener as Function).call(server, req, res);
-            }
-          });
-
-          // Progress tracking
-          statusInterval = setInterval(() => {
-            if (!currentStatus || !torrent) return;
-            currentStatus.progress = torrent.progress;
-            currentStatus.downloadSpeed = torrent.downloadSpeed;
-            currentStatus.uploadSpeed = torrent.uploadSpeed;
-            currentStatus.peers = torrent.numPeers;
-            currentStatus.downloaded = torrent.downloaded;
-            currentStatus.timeRemaining = torrent.timeRemaining;
-            listeners.onProgress.forEach((cb) => cb({ ...currentStatus! }));
-          }, 1000);
-
-          // Ready once enough data is buffered
-          const checkReady = setInterval(() => {
-            if (torrent.progress > 0.02 || torrent.downloaded > 5 * 1024 * 1024) {
-              clearInterval(checkReady);
-              currentStatus!.state = "streaming";
-              currentStatus!.ready = true;
-              listeners.onReady.forEach((cb) => cb());
-
-              if (opts?.autoOpen !== false) {
-                open(`${playerUrl}/player`).catch(() => {});
-              }
-            }
-          }, 500);
-
-          torrent.on("done", () => {
-            if (currentStatus) {
-              currentStatus.state = "done";
-              currentStatus.progress = 1;
-            }
-            listeners.onDone.forEach((cb) => cb());
-          });
-
-          resolve({ ...currentStatus! });
-        });
-      });
-
-      client.on("error", (err: Error) => {
+    let stderrBuffer = "";
+    worker.stderr!.setEncoding("utf-8");
+    worker.stderr!.on("data", (data: string) => {
+      stderrBuffer += data;
+      // Forward any stderr as error (don't filter — real errors were being silently dropped)
+      if (data.includes("Error") || data.includes("error") || data.includes("FATAL") || data.includes("throw")) {
+        const err = new Error(`Worker: ${data.trim()}`);
         if (currentStatus) currentStatus.state = "error";
         listeners.onError.forEach((cb) => cb(err));
-        reject(err);
-      });
+      }
     });
+
+    worker.on("exit", (code) => {
+      if (code !== 0 && currentStatus?.state !== "done") {
+        const detail = stderrBuffer.trim() ? `: ${stderrBuffer.trim().slice(0, 200)}` : "";
+        const err = new Error(`Stream worker exited with code ${code}${detail}`);
+        if (currentStatus) currentStatus.state = "error";
+        listeners.onError.forEach((cb) => cb(err));
+      }
+      worker = null;
+    });
+
+    sendToWorker({ type: "start", magnetUri });
+
+    // Return immediately with "connecting" status — updates come via callbacks
+    return { ...currentStatus };
   },
 
   getStatus(): StreamStatus | null {
     return currentStatus ? { ...currentStatus } : null;
+  },
+
+  sendSubtitle(path: string, langLabel?: string) {
+    sendToWorker({ type: "subtitle", path, langLabel });
+  },
+
+  sendMetadata(metadata: Record<string, any>) {
+    sendToWorker({ type: "metadata", metadata });
   },
 
   onReady(cb: EventCallback) { listeners.onReady.push(cb); },
@@ -204,14 +211,37 @@ export const streamService = {
   onError(cb: ErrorCallback) { listeners.onError.push(cb); },
   onDone(cb: EventCallback) { listeners.onDone.push(cb); },
 
+  discoverCastDevices() { sendToWorker({ type: "cast_discover" }); },
+  startCast(deviceId: string) { sendToWorker({ type: "cast_start", deviceId }); },
+  stopCast() { sendToWorker({ type: "cast_stop" }); },
+  onCastDevices(cb: CastDevicesCallback) { listeners.onCastDevices.push(cb); },
+  onCastStarted(cb: CastStartedCallback) { listeners.onCastStarted.push(cb); },
+  onCastStopped(cb: EventCallback) { listeners.onCastStopped.push(cb); },
+  onCastError(cb: ErrorCallback) { listeners.onCastError.push(cb); },
+
   async stop() {
-    if (statusInterval) { clearInterval(statusInterval); statusInterval = null; }
-    if (httpServer) { httpServer.close(); httpServer = null; }
-    if (client) { client.destroy(); client = null; }
+    if (worker) {
+      sendToWorker({ type: "stop" });
+      await new Promise<void>((resolve) => {
+        const timeout = setTimeout(() => {
+          worker?.kill("SIGKILL");
+          resolve();
+        }, 3000);
+        worker?.on("exit", () => {
+          clearTimeout(timeout);
+          resolve();
+        });
+      });
+      worker = null;
+    }
     currentStatus = null;
     listeners.onReady = [];
     listeners.onProgress = [];
     listeners.onError = [];
     listeners.onDone = [];
+    listeners.onCastDevices = [];
+    listeners.onCastStarted = [];
+    listeners.onCastStopped = [];
+    listeners.onCastError = [];
   },
 };

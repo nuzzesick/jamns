@@ -1,5 +1,4 @@
 import React from "react";
-import { Text } from "ink";
 import { Spinner as InkSpinner } from "@inkjs/ui";
 
 interface SpinnerProps {
@@ -7,9 +6,5 @@ interface SpinnerProps {
 }
 
 export function Spinner({ label = "Loading..." }: SpinnerProps) {
-  return (
-    <Text>
-      <InkSpinner label={` ${label}`} />
-    </Text>
-  );
+  return <InkSpinner label={` ${label}`} />;
 }

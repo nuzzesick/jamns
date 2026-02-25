@@ -32,6 +32,6 @@ export interface TorrentScraper {
   ): Promise<TorrentResult[]>;
   searchTv(
     query: string,
-    opts?: { season?: number; episode?: number },
+    opts?: { season?: number; episode?: number; imdbId?: string },
   ): Promise<TorrentResult[]>;
 }

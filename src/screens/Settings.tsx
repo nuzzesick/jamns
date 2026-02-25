@@ -45,7 +45,7 @@ export function Settings({ nav }: SettingsProps) {
     (async () => {
       try {
         if (!db.isAvailable()) {
-          setError("Database not configured. Set DATABASE_URL in ~/.jamns/.env");
+          setError("Database service unavailable");
           setLoading(false);
           return;
         }

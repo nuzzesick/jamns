@@ -1,7 +1,7 @@
 import type { TorrentResult, TorrentScraper } from "../types/index.js";
 import { parseQuality, parseCodec, qualityWeight } from "../utils/quality.js";
 
-const BASE_URL = "https://yts.mx/api/v2";
+const BASE_URL = "https://yts.torrentbay.st/api/v2";
 const TRACKERS = [
   "udp://open.demonii.com:1337/announce",
   "udp://tracker.openbittorrent.com:80",

@@ -1,79 +1,90 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "fs";
 import { join } from "path";
-import { hostname, userInfo } from "os";
-import { createHash, randomUUID } from "crypto";
+import { randomUUID } from "crypto";
 import { JAMNS_DIR } from "../config.js";
 
-let prisma: any = null;
+const DATA_DIR = join(JAMNS_DIR, "data");
 
-function getPrisma() {
-  if (!prisma) {
-    // Lazy import to avoid crash when Prisma client hasn't been generated yet
-    const { PrismaClient } = require("@prisma/client");
-    prisma = new PrismaClient();
+function ensureDir() {
+  if (!existsSync(DATA_DIR)) {
+    mkdirSync(DATA_DIR, { recursive: true });
   }
-  return prisma;
 }
 
-function getMachineId(): string {
-  const deviceFile = join(JAMNS_DIR, "device.json");
-
-  if (!existsSync(JAMNS_DIR)) {
-    mkdirSync(JAMNS_DIR, { recursive: true });
+function loadJson<T>(filename: string, fallback: T): T {
+  const path = join(DATA_DIR, filename);
+  if (!existsSync(path)) return fallback;
+  try {
+    return JSON.parse(readFileSync(path, "utf-8"));
+  } catch {
+    return fallback;
   }
-
-  let deviceSecret: string;
-  if (existsSync(deviceFile)) {
-    const data = JSON.parse(readFileSync(deviceFile, "utf-8"));
-    deviceSecret = data.secret;
-  } else {
-    deviceSecret = randomUUID();
-    writeFileSync(deviceFile, JSON.stringify({ secret: deviceSecret }));
-  }
-
-  const raw = `${hostname()}:${userInfo().username}:${deviceSecret}`;
-  return createHash("sha256").update(raw).digest("hex");
 }
 
-let _currentUser: { id: string; machineId: string } | null = null;
+function saveJson(filename: string, data: unknown) {
+  ensureDir();
+  writeFileSync(join(DATA_DIR, filename), JSON.stringify(data, null, 2), "utf-8");
+}
+
+// --- Data types ---
+
+interface Preferences {
+  preferredQuality: string;
+  preferredLang: string;
+  subtitleLang: string;
+  region: string;
+  autoOpenBrowser: boolean;
+  adultContent: boolean;
+}
+
+interface HistoryEntry {
+  id: string;
+  tmdbId: number;
+  mediaType: "MOVIE" | "TV";
+  title: string;
+  posterPath?: string;
+  year?: number;
+  seasonNum?: number;
+  episodeNum?: number;
+  episodeTitle?: string;
+  watchedAt: string;
+  rating?: number;
+  source: string;
+  quality?: string;
+  torrentName?: string;
+}
+
+interface WatchlistEntry {
+  id: string;
+  tmdbId: number;
+  mediaType: "MOVIE" | "TV";
+  title: string;
+  posterPath?: string;
+  year?: number;
+  overview?: string;
+  addedAt: string;
+}
+
+const DEFAULT_PREFS: Preferences = {
+  preferredQuality: "HD_1080P",
+  preferredLang: "en",
+  subtitleLang: "en",
+  region: "US",
+  autoOpenBrowser: true,
+  adultContent: false,
+};
 
 export const db = {
   isAvailable(): boolean {
-    try {
-      getPrisma();
-      return true;
-    } catch {
-      return false;
-    }
+    return true;
   },
 
   async getOrCreateUser() {
-    if (_currentUser) return _currentUser;
-
-    const machineId = getMachineId();
-    const user = await getPrisma().user.upsert({
-      where: { machineId },
-      update: {},
-      create: { machineId },
-    });
-
-    _currentUser = user;
-    return user;
+    return { id: "local", machineId: "local" };
   },
 
   async getPreferences() {
-    const user = await this.getOrCreateUser();
-    let prefs = await getPrisma().userPreferences.findUnique({
-      where: { userId: user.id },
-    });
-
-    if (!prefs) {
-      prefs = await getPrisma().userPreferences.create({
-        data: { userId: user.id },
-      });
-    }
-
-    return prefs;
+    return loadJson<Preferences>("preferences.json", { ...DEFAULT_PREFS });
   },
 
   async updatePreferences(data: {
@@ -84,12 +95,10 @@ export const db = {
     autoOpenBrowser?: boolean;
     adultContent?: boolean;
   }) {
-    const user = await this.getOrCreateUser();
-    return getPrisma().userPreferences.upsert({
-      where: { userId: user.id },
-      update: data,
-      create: { userId: user.id, ...data },
-    });
+    const current = loadJson<Preferences>("preferences.json", { ...DEFAULT_PREFS });
+    const updated = { ...current, ...data };
+    saveJson("preferences.json", updated);
+    return updated;
   },
 
   async addWatchHistory(entry: {
@@ -105,48 +114,39 @@ export const db = {
     quality?: string;
     torrentName?: string;
   }) {
-    const user = await this.getOrCreateUser();
-    return getPrisma().watchHistory.create({
-      data: {
-        userId: user.id,
-        tmdbId: entry.tmdbId,
-        mediaType: entry.mediaType,
-        title: entry.title,
-        posterPath: entry.posterPath,
-        year: entry.year,
-        seasonNum: entry.seasonNum,
-        episodeNum: entry.episodeNum,
-        episodeTitle: entry.episodeTitle,
-        source: entry.source,
-        quality: entry.quality,
-        torrentName: entry.torrentName,
-      },
-    });
+    const history = loadJson<HistoryEntry[]>("history.json", []);
+    const record: HistoryEntry = {
+      id: randomUUID(),
+      ...entry,
+      watchedAt: new Date().toISOString(),
+    };
+    history.unshift(record);
+    // Keep last 500 entries
+    if (history.length > 500) history.length = 500;
+    saveJson("history.json", history);
+    return record;
   },
 
   async getWatchHistory(opts?: { limit?: number; offset?: number }) {
-    const user = await this.getOrCreateUser();
-    return getPrisma().watchHistory.findMany({
-      where: { userId: user.id },
-      orderBy: { watchedAt: "desc" },
-      take: opts?.limit ?? 50,
-      skip: opts?.offset ?? 0,
-    });
+    const history = loadJson<HistoryEntry[]>("history.json", []);
+    const offset = opts?.offset ?? 0;
+    const limit = opts?.limit ?? 50;
+    return history.slice(offset, offset + limit);
   },
 
   async rateWatchEntry(entryId: string, rating: number) {
-    return getPrisma().watchHistory.update({
-      where: { id: entryId },
-      data: { rating: Math.min(5, Math.max(1, rating)) },
-    });
+    const history = loadJson<HistoryEntry[]>("history.json", []);
+    const entry = history.find((e) => e.id === entryId);
+    if (entry) {
+      entry.rating = Math.min(5, Math.max(1, rating));
+      saveJson("history.json", history);
+    }
+    return entry;
   },
 
   async hasWatched(tmdbId: number) {
-    const user = await this.getOrCreateUser();
-    const count = await getPrisma().watchHistory.count({
-      where: { userId: user.id, tmdbId },
-    });
-    return count > 0;
+    const history = loadJson<HistoryEntry[]>("history.json", []);
+    return history.some((e) => e.tmdbId === tmdbId);
   },
 
   async addToWatchlist(item: {
@@ -157,52 +157,40 @@ export const db = {
     year?: number;
     overview?: string;
   }) {
-    const user = await this.getOrCreateUser();
-    return getPrisma().watchlistItem.upsert({
-      where: {
-        userId_tmdbId_mediaType: {
-          userId: user.id,
-          tmdbId: item.tmdbId,
-          mediaType: item.mediaType,
-        },
-      },
-      update: {},
-      create: {
-        userId: user.id,
-        tmdbId: item.tmdbId,
-        mediaType: item.mediaType,
-        title: item.title,
-        posterPath: item.posterPath,
-        year: item.year,
-        overview: item.overview,
-      },
-    });
+    const list = loadJson<WatchlistEntry[]>("watchlist.json", []);
+    const exists = list.find(
+      (e) => e.tmdbId === item.tmdbId && e.mediaType === item.mediaType,
+    );
+    if (exists) return exists;
+
+    const record: WatchlistEntry = {
+      id: randomUUID(),
+      ...item,
+      addedAt: new Date().toISOString(),
+    };
+    list.unshift(record);
+    saveJson("watchlist.json", list);
+    return record;
   },
 
   async removeFromWatchlist(tmdbId: number, mediaType: "MOVIE" | "TV") {
-    const user = await this.getOrCreateUser();
-    await getPrisma().watchlistItem.deleteMany({
-      where: { userId: user.id, tmdbId, mediaType },
-    });
+    const list = loadJson<WatchlistEntry[]>("watchlist.json", []);
+    const filtered = list.filter(
+      (e) => !(e.tmdbId === tmdbId && e.mediaType === mediaType),
+    );
+    saveJson("watchlist.json", filtered);
   },
 
   async getWatchlist() {
-    const user = await this.getOrCreateUser();
-    return getPrisma().watchlistItem.findMany({
-      where: { userId: user.id },
-      orderBy: { addedAt: "desc" },
-    });
+    return loadJson<WatchlistEntry[]>("watchlist.json", []);
   },
 
   async isInWatchlist(tmdbId: number) {
-    const user = await this.getOrCreateUser();
-    const count = await getPrisma().watchlistItem.count({
-      where: { userId: user.id, tmdbId },
-    });
-    return count > 0;
+    const list = loadJson<WatchlistEntry[]>("watchlist.json", []);
+    return list.some((e) => e.tmdbId === tmdbId);
   },
 
   async disconnect() {
-    if (prisma) await prisma.$disconnect();
+    // No-op
   },
 };

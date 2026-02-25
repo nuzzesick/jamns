@@ -1,17 +1,20 @@
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import { streamService, type StreamStatus } from "../services/stream.service.js";
 
 export function useStream(magnetUri: string, autoStart = true) {
   const [status, setStatus] = useState<StreamStatus | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [started, setStarted] = useState(false);
+  const startedRef = useRef(false);
 
   const start = useCallback(async () => {
-    if (started) return;
-    setStarted(true);
+    if (startedRef.current) return;
+    startedRef.current = true;
     setError(null);
 
     try {
+      const initial = await streamService.startStream(magnetUri);
+
+      // Register callbacks AFTER startStream (which calls stop() and clears listeners)
       streamService.onProgress((s) => setStatus({ ...s }));
       streamService.onError((err) => setError(err.message));
       streamService.onReady(() => {
@@ -20,28 +23,27 @@ export function useStream(magnetUri: string, autoStart = true) {
         );
       });
 
-      const initial = await streamService.startStream(magnetUri);
       setStatus(initial);
     } catch (err: any) {
       setError(err.message ?? "Failed to start stream");
     }
-  }, [magnetUri, started]);
+  }, [magnetUri]);
 
   const stop = useCallback(async () => {
     await streamService.stop();
-    setStarted(false);
+    startedRef.current = false;
     setStatus(null);
   }, []);
 
+  // Start once on mount (if autoStart), cleanup only on unmount
   useEffect(() => {
-    if (autoStart && !started) {
+    if (autoStart) {
       start();
     }
     return () => {
-      // Cleanup on unmount
       streamService.stop();
     };
-  }, [autoStart, started, start]);
+  }, []); // empty deps — run once on mount, cleanup on unmount only
 
   return { status, error, start, stop };
 }

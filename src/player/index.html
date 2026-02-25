@@ -4,93 +4,1040 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Jamns Player</title>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/geist@1/dist/fonts/geist-sans/style.min.css">
   <style>
-    * { margin: 0; padding: 0; box-sizing: border-box; }
+    *, *::before, *::after { margin: 0; padding: 0; box-sizing: border-box; }
+
     body {
-      background: #0a0a0a;
+      background: #000;
       color: #fff;
-      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      justify-content: center;
+      font-family: 'Geist Sans', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+      overflow-x: hidden;
+      -webkit-font-smoothing: antialiased;
+      -moz-osx-font-smoothing: grayscale;
+    }
+
+    /* ── Player Wrapper ── */
+    .player-wrapper {
+      position: relative;
+      width: 100vw;
       height: 100vh;
+      background: #000;
+      cursor: none;
       overflow: hidden;
     }
-    .player-container {
-      width: 100%;
-      height: 100%;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      position: relative;
-    }
+
+    .player-wrapper.controls-visible { cursor: default; }
+    .player-wrapper.paused { cursor: default; }
+
     video {
-      max-width: 100%;
-      max-height: 100%;
       width: 100%;
       height: 100%;
       object-fit: contain;
-      background: #000;
+      display: block;
     }
-    .title-bar {
-      position: fixed;
-      top: 0;
-      left: 0;
-      right: 0;
-      padding: 12px 20px;
-      background: linear-gradient(to bottom, rgba(0,0,0,0.8), transparent);
-      z-index: 10;
+
+    video::-webkit-media-controls { display: none !important; }
+
+    /* ── Top Overlay ── */
+    .overlay-top {
+      position: absolute;
+      top: 0; left: 0; right: 0;
+      padding: 24px 32px;
+      background: linear-gradient(to bottom, rgba(0,0,0,0.75) 0%, rgba(0,0,0,0.3) 60%, transparent 100%);
       opacity: 0;
-      transition: opacity 0.3s;
+      transition: opacity 0.4s ease;
+      z-index: 10;
+      pointer-events: none;
     }
-    body:hover .title-bar { opacity: 1; }
-    .title-bar h1 {
+
+    .controls-visible .overlay-top { opacity: 1; }
+
+    .overlay-top .brand {
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 2px;
+      text-transform: uppercase;
+      color: #e50914;
+      margin-bottom: 4px;
+    }
+
+    .overlay-top .title {
+      font-size: 16px;
+      font-weight: 500;
+      color: rgba(255,255,255,0.9);
+    }
+
+    /* ── Center Overlay (spinner / big play) ── */
+    .overlay-center {
+      position: absolute;
+      top: 50%; left: 50%;
+      transform: translate(-50%, -50%);
+      z-index: 5;
+      pointer-events: none;
+    }
+
+    .spinner {
+      width: 44px; height: 44px;
+      border: 3px solid rgba(255,255,255,0.15);
+      border-top-color: rgba(255,255,255,0.8);
+      border-radius: 50%;
+      animation: spin 0.7s linear infinite;
+    }
+
+    .spinner.hidden { display: none; }
+
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    .big-play {
+      width: 72px; height: 72px;
+      background: rgba(255,255,255,0.15);
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
+      border-radius: 50%;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      pointer-events: auto;
+      transition: background 0.2s;
+    }
+
+    .big-play:hover { background: rgba(255,255,255,0.25); }
+
+    .big-play svg { width: 28px; height: 28px; fill: #fff; margin-left: 4px; }
+
+    .paused .big-play { display: flex; }
+    .paused .spinner { display: none; }
+
+    /* ── Controls Bar ── */
+    .controls-bar {
+      position: absolute;
+      bottom: 0; left: 0; right: 0;
+      padding: 0 20px 16px;
+      background: linear-gradient(to top, rgba(0,0,0,0.8) 0%, rgba(0,0,0,0.4) 60%, transparent 100%);
+      opacity: 0;
+      transition: opacity 0.4s ease;
+      z-index: 10;
+    }
+
+    .controls-visible .controls-bar { opacity: 1; }
+
+    /* ── Progress Bar ── */
+    .progress-container {
+      width: 100%;
+      height: 4px;
+      background: rgba(255,255,255,0.15);
+      border-radius: 2px;
+      cursor: pointer;
+      margin-bottom: 10px;
+      position: relative;
+      transition: height 0.15s ease;
+    }
+
+    .progress-container:hover { height: 6px; }
+
+    .buffered-bar {
+      position: absolute;
+      top: 0; left: 0;
+      height: 100%;
+      background: rgba(255,255,255,0.25);
+      border-radius: 2px;
+      pointer-events: none;
+    }
+
+    .progress-bar {
+      position: absolute;
+      top: 0; left: 0;
+      height: 100%;
+      background: #e50914;
+      border-radius: 2px;
+      pointer-events: none;
+    }
+
+    .seek-handle {
+      position: absolute;
+      top: 50%;
+      width: 14px; height: 14px;
+      background: #e50914;
+      border-radius: 50%;
+      transform: translate(-50%, -50%);
+      opacity: 0;
+      transition: opacity 0.15s;
+      pointer-events: none;
+      box-shadow: 0 0 4px rgba(0,0,0,0.5);
+    }
+
+    .progress-container:hover .seek-handle { opacity: 1; }
+
+    .time-tooltip {
+      position: absolute;
+      bottom: 20px;
+      transform: translateX(-50%);
+      background: rgba(0,0,0,0.85);
+      color: #fff;
+      padding: 3px 8px;
+      border-radius: 4px;
+      font-size: 12px;
+      font-variant-numeric: tabular-nums;
+      pointer-events: none;
+      opacity: 0;
+      transition: opacity 0.15s;
+      white-space: nowrap;
+    }
+
+    .progress-container:hover .time-tooltip { opacity: 1; }
+
+    /* ── Controls Row ── */
+    .controls-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    .controls-left, .controls-right {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .ctrl-btn {
+      background: none;
+      border: none;
+      color: #fff;
+      cursor: pointer;
+      padding: 6px;
+      opacity: 0.85;
+      transition: opacity 0.2s, transform 0.15s;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      border-radius: 4px;
+    }
+
+    .ctrl-btn:hover { opacity: 1; transform: scale(1.08); }
+    .ctrl-btn:active { transform: scale(0.95); }
+
+    .ctrl-btn svg { width: 22px; height: 22px; fill: currentColor; }
+
+    /* ── Volume ── */
+    .volume-group {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+    }
+
+    .volume-slider {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 0;
+      height: 3px;
+      background: rgba(255,255,255,0.25);
+      border-radius: 2px;
+      outline: none;
+      transition: width 0.2s ease, opacity 0.2s;
+      opacity: 0;
+      cursor: pointer;
+    }
+
+    .volume-group:hover .volume-slider {
+      width: 70px;
+      opacity: 1;
+    }
+
+    .volume-slider::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      width: 12px; height: 12px;
+      background: #fff;
+      border-radius: 50%;
+      cursor: pointer;
+    }
+
+    .volume-slider::-moz-range-thumb {
+      width: 12px; height: 12px;
+      background: #fff;
+      border-radius: 50%;
+      border: none;
+      cursor: pointer;
+    }
+
+    /* ── Time ── */
+    .time-display {
+      font-size: 13px;
+      font-variant-numeric: tabular-nums;
+      color: rgba(255,255,255,0.8);
+      user-select: none;
+      padding: 0 4px;
+    }
+
+    /* ── Subtitle button active state ── */
+    .btn-subtitles.active { color: #e50914; }
+
+    /* ── Keyboard Shortcuts Overlay ── */
+    .keyboard-overlay {
+      position: absolute;
+      top: 0; left: 0; right: 0; bottom: 0;
+      background: rgba(0,0,0,0.9);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      z-index: 50;
+    }
+
+    .keyboard-overlay.visible { display: flex; }
+
+    .keyboard-overlay .shortcuts-card {
+      background: rgba(255,255,255,0.05);
+      border: 1px solid rgba(255,255,255,0.1);
+      border-radius: 12px;
+      padding: 32px 40px;
+      max-width: 400px;
+    }
+
+    .keyboard-overlay h2 {
+      font-size: 16px;
+      font-weight: 600;
+      margin-bottom: 20px;
+      color: rgba(255,255,255,0.9);
+    }
+
+    .shortcut-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 6px 0;
+    }
+
+    .shortcut-row .label {
+      font-size: 13px;
+      color: rgba(255,255,255,0.6);
+    }
+
+    .shortcut-row kbd {
+      background: rgba(255,255,255,0.1);
+      border: 1px solid rgba(255,255,255,0.15);
+      padding: 2px 10px;
+      border-radius: 6px;
+      font-family: inherit;
+      font-size: 12px;
+      color: rgba(255,255,255,0.8);
+    }
+
+    /* ── Seek indicator ── */
+    .seek-indicator {
+      position: absolute;
+      top: 50%; left: 50%;
+      transform: translate(-50%, -50%);
+      background: rgba(0,0,0,0.7);
+      color: #fff;
+      padding: 8px 16px;
+      border-radius: 8px;
       font-size: 14px;
       font-weight: 500;
-      opacity: 0.8;
+      opacity: 0;
+      transition: opacity 0.2s;
+      z-index: 15;
+      pointer-events: none;
     }
-    .title-bar .brand {
-      color: #ff6b6b;
-      font-weight: 700;
-    }
+
+    .seek-indicator.visible { opacity: 1; }
+
+    /* ── Subtitle Cues ── */
     ::cue {
-      background-color: rgba(0,0,0,0.7);
+      background-color: rgba(0,0,0,0.75);
       color: #fff;
-      font-size: 1.2em;
+      font-size: 1.1em;
+      font-family: 'Geist Sans', 'Inter', sans-serif;
+      line-height: 1.4;
+    }
+
+    /* ── Media Details (below player) ── */
+    .media-details {
+      background: #000;
+      padding: 64px 0 80px;
+      min-height: 50vh;
+      border-top: 1px solid rgba(255,255,255,0.06);
+    }
+
+    .media-details.hidden { display: none; }
+
+    .details-container {
+      max-width: 860px;
+      margin: 0 auto;
+      padding: 0 32px;
+    }
+
+    .details-header {
+      display: flex;
+      gap: 36px;
+      margin-bottom: 40px;
+    }
+
+    .details-poster { flex-shrink: 0; }
+
+    .details-poster img {
+      width: 180px;
+      border-radius: 8px;
+      box-shadow: 0 8px 32px rgba(0,0,0,0.6);
+    }
+
+    .details-poster img[src=""] { display: none; }
+
+    .details-info {
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      gap: 8px;
+    }
+
+    .details-title {
+      font-size: 32px;
+      font-weight: 700;
+      letter-spacing: -0.5px;
+      color: #fff;
+      line-height: 1.15;
+    }
+
+    .details-meta {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      font-size: 14px;
+      color: rgba(255,255,255,0.5);
+    }
+
+    .meta-separator { opacity: 0.3; }
+    .meta-rating { color: rgba(255,255,255,0.7); }
+
+    .details-genres {
+      font-size: 12px;
+      color: rgba(255,255,255,0.35);
+      letter-spacing: 1px;
+      text-transform: uppercase;
+      margin-top: 4px;
+    }
+
+    .details-overview {
+      font-size: 15px;
+      line-height: 1.75;
+      color: rgba(255,255,255,0.65);
+      margin-bottom: 40px;
+      max-width: 680px;
+    }
+
+    .details-credits {
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    .credit-section { display: flex; gap: 16px; }
+
+    .credit-label {
+      font-weight: 600;
+      font-size: 12px;
+      text-transform: uppercase;
+      letter-spacing: 1px;
+      color: rgba(255,255,255,0.3);
+      min-width: 80px;
+      flex-shrink: 0;
+      padding-top: 2px;
+    }
+
+    .credit-value {
+      font-size: 14px;
+      color: rgba(255,255,255,0.6);
+      line-height: 1.5;
+    }
+
+    @media (max-width: 640px) {
+      .details-header { flex-direction: column; gap: 24px; }
+      .details-poster img { width: 140px; }
+      .details-title { font-size: 24px; }
+      .credit-section { flex-direction: column; gap: 4px; }
+    }
+
+    /* ── Cast ── */
+    .btn-cast.active svg { fill: #a855f7; color: #a855f7; }
+
+    .cast-overlay {
+      position: absolute;
+      top: 0; left: 0; right: 0; bottom: 0;
+      background: rgba(0,0,0,0.92);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      z-index: 50;
+    }
+    .cast-overlay.visible { display: flex; }
+
+    .cast-card {
+      background: rgba(255,255,255,0.05);
+      border: 1px solid rgba(255,255,255,0.1);
+      border-radius: 12px;
+      padding: 32px 40px;
+      min-width: 320px;
+      max-width: 420px;
+    }
+    .cast-card h2 {
+      font-size: 16px;
+      font-weight: 600;
+      margin-bottom: 20px;
+      color: rgba(255,255,255,0.9);
+    }
+    .cast-device-item {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 10px 14px;
+      border-radius: 8px;
+      cursor: pointer;
+      transition: background 0.15s;
+    }
+    .cast-device-item:hover { background: rgba(255,255,255,0.08); }
+    .cast-device-name { font-size: 14px; color: #fff; }
+    .cast-device-type { font-size: 12px; color: rgba(255,255,255,0.35); text-transform: uppercase; letter-spacing: 0.5px; }
+    .cast-loading, .cast-empty {
+      text-align: center;
+      padding: 24px;
+      color: rgba(255,255,255,0.45);
+      font-size: 14px;
+    }
+    .cast-cancel-btn {
+      background: none;
+      border: 1px solid rgba(255,255,255,0.15);
+      color: rgba(255,255,255,0.6);
+      padding: 6px 18px;
+      border-radius: 6px;
+      cursor: pointer;
+      font-size: 13px;
+      font-family: inherit;
+      transition: border-color 0.15s;
+    }
+    .cast-cancel-btn:hover { border-color: rgba(255,255,255,0.3); color: #fff; }
+
+    .cast-status-bar {
+      position: absolute;
+      top: 16px; left: 50%;
+      transform: translateX(-50%);
+      background: rgba(168, 85, 247, 0.9);
+      color: #fff;
+      padding: 6px 18px;
+      border-radius: 20px;
+      font-size: 13px;
+      font-weight: 500;
+      z-index: 20;
+      display: none;
+      white-space: nowrap;
+    }
+    .cast-status-bar.visible { display: block; }
+
+    @keyframes cast-pulse {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0.6; }
+    }
+    .cast-loading-dots::after {
+      content: '';
+      animation: cast-pulse 1.5s infinite;
     }
   </style>
 </head>
 <body>
-  <div class="title-bar">
-    <h1><span class="brand">JAMNS</span> Player</h1>
+  <div class="player-wrapper" id="playerWrapper">
+    <video id="player" src="{{STREAM_URL}}" autoplay playsinline></video>
+
+    <div class="overlay-top">
+      <div class="brand">JAMNS</div>
+      <div class="title">{{MEDIA_TITLE}}</div>
+    </div>
+
+    <div class="overlay-center">
+      <div class="spinner" id="spinner"></div>
+      <div class="big-play" id="bigPlay" onclick="togglePlay()">
+        <svg viewBox="0 0 24 24"><polygon points="5,3 19,12 5,21"/></svg>
+      </div>
+    </div>
+
+    <div class="seek-indicator" id="seekIndicator"></div>
+
+    <div class="controls-bar">
+      <div class="progress-container" id="progressContainer">
+        <div class="buffered-bar" id="bufferedBar"></div>
+        <div class="progress-bar" id="progressBar"></div>
+        <div class="seek-handle" id="seekHandle"></div>
+        <div class="time-tooltip" id="timeTooltip">0:00</div>
+      </div>
+
+      <div class="controls-row">
+        <div class="controls-left">
+          <button class="ctrl-btn" id="btnPlayPause" onclick="togglePlay()" title="Play/Pause (Space)">
+            <svg id="iconPlay" viewBox="0 0 24 24"><polygon points="5,3 19,12 5,21"/></svg>
+            <svg id="iconPause" viewBox="0 0 24 24" style="display:none"><rect x="5" y="3" width="4" height="18"/><rect x="15" y="3" width="4" height="18"/></svg>
+          </button>
+
+          <div class="volume-group">
+            <button class="ctrl-btn" id="btnVolume" onclick="toggleMute()" title="Mute (M)">
+              <svg id="iconVolHigh" viewBox="0 0 24 24"><path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3c0-1.77-1.02-3.29-2.5-4.03v8.05c1.48-.73 2.5-2.25 2.5-4.02zM14 3.23v2.06c2.89.86 5 3.54 5 6.71s-2.11 5.85-5 6.71v2.06c4.01-.91 7-4.49 7-8.77s-2.99-7.86-7-8.77z"/></svg>
+              <svg id="iconVolMute" viewBox="0 0 24 24" style="display:none"><path d="M16.5 12c0-1.77-1.02-3.29-2.5-4.03v2.21l2.45 2.45c.03-.2.05-.41.05-.63zm2.5 0c0 .94-.2 1.82-.54 2.64l1.51 1.51C20.63 14.91 21 13.5 21 12c0-4.28-2.99-7.86-7-8.77v2.06c2.89.86 5 3.54 5 6.71zM4.27 3L3 4.27 7.73 9H3v6h4l5 5v-6.73l4.25 4.25c-.67.52-1.42.93-2.25 1.18v2.06c1.38-.31 2.63-.95 3.69-1.81L19.73 21 21 19.73l-9-9L4.27 3zM12 4L9.91 6.09 12 8.18V4z"/></svg>
+            </button>
+            <input type="range" class="volume-slider" id="volumeSlider" min="0" max="100" value="100">
+          </div>
+
+          <span class="time-display" id="timeDisplay">0:00 / 0:00</span>
+        </div>
+
+        <div class="controls-right">
+          <button class="ctrl-btn btn-cast" id="btnCast" onclick="toggleCast()" title="Cast to TV">
+            <svg viewBox="0 0 24 24"><path d="M1 18v3h3c0-1.66-1.34-3-3-3zm0-4v2c2.76 0 5 2.24 5 5h2c0-3.87-3.13-7-7-7zm0-4v2c4.97 0 9 4.03 9 9h2c0-6.08-4.93-11-11-11zm20-7H3c-1.1 0-2 .9-2 2v3h2V5h18v14h-7v2h7c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2z"/></svg>
+          </button>
+
+          <button class="ctrl-btn btn-subtitles" id="btnSubtitles" onclick="toggleSubtitles()" title="Subtitles (C)">
+            <svg viewBox="0 0 24 24"><path d="M20 4H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2zm0 14H4V6h16v12zM6 10h2v2H6v-2zm0 4h8v2H6v-2zm10 0h2v2h-2v-2zm-6-4h8v2h-8v-2z"/></svg>
+          </button>
+
+          <button class="ctrl-btn" onclick="toggleFullscreen()" title="Fullscreen (F)">
+            <svg id="iconExpand" viewBox="0 0 24 24"><path d="M7 14H5v5h5v-2H7v-3zm-2-4h2V7h3V5H5v5zm12 7h-3v2h5v-5h-2v3zM14 5v2h3v3h2V5h-5z"/></svg>
+            <svg id="iconCompress" viewBox="0 0 24 24" style="display:none"><path d="M5 16h3v3h2v-5H5v2zm3-8H5v2h5V5H8v3zm6 11h2v-3h3v-2h-5v5zm2-11V5h-2v5h5V8h-3z"/></svg>
+          </button>
+
+          <button class="ctrl-btn" onclick="toggleHelp()" title="Keyboard Shortcuts (?)">
+            <svg viewBox="0 0 24 24" style="width:18px;height:18px"><path d="M11 18h2v-2h-2v2zm1-16C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8zm0-14c-2.21 0-4 1.79-4 4h2c0-1.1.9-2 2-2s2 .9 2 2c0 2-3 1.75-3 5h2c0-2.25 3-2.5 3-5 0-2.21-1.79-4-4-4z"/></svg>
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <div class="keyboard-overlay" id="keyboardOverlay">
+      <div class="shortcuts-card">
+        <h2>Keyboard Shortcuts</h2>
+        <div class="shortcut-row"><span class="label">Play / Pause</span><kbd>Space</kbd></div>
+        <div class="shortcut-row"><span class="label">Fullscreen</span><kbd>F</kbd></div>
+        <div class="shortcut-row"><span class="label">Mute</span><kbd>M</kbd></div>
+        <div class="shortcut-row"><span class="label">Subtitles</span><kbd>C</kbd></div>
+        <div class="shortcut-row"><span class="label">Seek +10s</span><kbd>→</kbd></div>
+        <div class="shortcut-row"><span class="label">Seek -10s</span><kbd>←</kbd></div>
+        <div class="shortcut-row"><span class="label">Volume Up</span><kbd>↑</kbd></div>
+        <div class="shortcut-row"><span class="label">Volume Down</span><kbd>↓</kbd></div>
+        <div class="shortcut-row"><span class="label">Close this</span><kbd>?</kbd></div>
+      </div>
+    </div>
+
+    <div class="cast-overlay" id="castOverlay">
+      <div class="cast-card">
+        <h2>Cast to Device</h2>
+        <div id="castDeviceList">
+          <div class="cast-loading">Searching for devices...</div>
+        </div>
+        <div style="text-align:center;margin-top:18px">
+          <button class="cast-cancel-btn" onclick="closeCastOverlay()">Cancel</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="cast-status-bar" id="castStatusBar"></div>
   </div>
-  <div class="player-container">
-    <video id="player" src="{{STREAM_URL}}" autoplay controls>
-      {{SUBTITLE_TRACK}}
-    </video>
+
+  <!-- Media Details -->
+  <div class="media-details" id="mediaDetails">
+    <div class="details-container">
+      <div class="details-header">
+        <div class="details-poster">
+          <img id="detailsPoster" src="{{MEDIA_POSTER}}" alt="">
+        </div>
+        <div class="details-info">
+          <h1 class="details-title" id="detailsTitle">{{MEDIA_TITLE}}</h1>
+          <div class="details-meta">
+            <span id="metaYear">{{MEDIA_YEAR}}</span>
+            <span class="meta-separator">&middot;</span>
+            <span class="meta-rating" id="metaRating">&#9733; {{MEDIA_RATING}}</span>
+            <span class="meta-separator">&middot;</span>
+            <span id="metaRuntime">{{MEDIA_RUNTIME}}</span>
+          </div>
+          <div class="details-genres" id="detailsGenres">{{MEDIA_GENRES}}</div>
+        </div>
+      </div>
+      <div class="details-overview" id="detailsOverview">
+        <p>{{MEDIA_OVERVIEW}}</p>
+      </div>
+      <div class="details-credits">
+        <div class="credit-section" id="directorSection">
+          <span class="credit-label">Director</span>
+          <span class="credit-value" id="creditDirector">{{MEDIA_DIRECTOR}}</span>
+        </div>
+        <div class="credit-section" id="castSection">
+          <span class="credit-label">Cast</span>
+          <span class="credit-value" id="creditCast">{{MEDIA_CAST}}</span>
+        </div>
+      </div>
+    </div>
   </div>
+
   <script>
     const video = document.getElementById('player');
-    video.addEventListener('error', () => {
-      // If direct stream fails, retry after a short delay (buffering)
-      setTimeout(() => { video.load(); video.play(); }, 2000);
+    const wrapper = document.getElementById('playerWrapper');
+    const progressContainer = document.getElementById('progressContainer');
+    const progressBar = document.getElementById('progressBar');
+    const bufferedBar = document.getElementById('bufferedBar');
+    const seekHandle = document.getElementById('seekHandle');
+    const timeDisplay = document.getElementById('timeDisplay');
+    const timeTooltip = document.getElementById('timeTooltip');
+    const iconPlay = document.getElementById('iconPlay');
+    const iconPause = document.getElementById('iconPause');
+    const iconVolHigh = document.getElementById('iconVolHigh');
+    const iconVolMute = document.getElementById('iconVolMute');
+    const volumeSlider = document.getElementById('volumeSlider');
+    const btnSubtitles = document.getElementById('btnSubtitles');
+    const iconExpand = document.getElementById('iconExpand');
+    const iconCompress = document.getElementById('iconCompress');
+    const spinner = document.getElementById('spinner');
+    const seekIndicator = document.getElementById('seekIndicator');
+    const keyboardOverlay = document.getElementById('keyboardOverlay');
+
+    // ── Auto-hide controls ──
+    let controlsTimeout;
+
+    function showControls() {
+      wrapper.classList.add('controls-visible');
+      clearTimeout(controlsTimeout);
+      controlsTimeout = setTimeout(() => {
+        if (!video.paused) wrapper.classList.remove('controls-visible');
+      }, 3000);
+    }
+
+    wrapper.addEventListener('mousemove', showControls);
+
+    wrapper.addEventListener('click', (e) => {
+      if (e.target === video) togglePlay();
     });
-    // Keyboard shortcuts
+
+    wrapper.addEventListener('dblclick', (e) => {
+      if (e.target === video) toggleFullscreen();
+    });
+
+    // ── Autoplay with muted fallback ──
+    video.muted = true;
+    video.playsInline = true;
+    const playPromise = video.play();
+    if (playPromise) {
+      playPromise.then(() => {
+        setTimeout(() => { video.muted = false; updateVolumeIcon(); }, 300);
+      }).catch(() => {
+        spinner.classList.add('hidden');
+        wrapper.classList.add('paused');
+        showControls();
+      });
+    }
+
+    // ── Play / Pause ──
+    function togglePlay() {
+      if (video.paused) video.play();
+      else video.pause();
+    }
+
+    video.addEventListener('play', () => {
+      iconPlay.style.display = 'none';
+      iconPause.style.display = 'block';
+      wrapper.classList.remove('paused');
+      spinner.classList.add('hidden');
+    });
+
+    video.addEventListener('pause', () => {
+      iconPlay.style.display = 'block';
+      iconPause.style.display = 'none';
+      wrapper.classList.add('paused');
+      showControls();
+    });
+
+    // ── Buffering ──
+    video.addEventListener('waiting', () => { spinner.classList.remove('hidden'); });
+    video.addEventListener('playing', () => { spinner.classList.add('hidden'); });
+    video.addEventListener('canplay', () => { spinner.classList.add('hidden'); });
+
+    // ── Progress bar ──
+    video.addEventListener('timeupdate', () => {
+      if (!video.duration) return;
+      const pct = (video.currentTime / video.duration) * 100;
+      progressBar.style.width = pct + '%';
+      seekHandle.style.left = pct + '%';
+      timeDisplay.textContent = formatTime(video.currentTime) + ' / ' + formatTime(video.duration);
+    });
+
+    video.addEventListener('progress', () => {
+      if (video.buffered.length > 0 && video.duration) {
+        const end = video.buffered.end(video.buffered.length - 1);
+        bufferedBar.style.width = (end / video.duration * 100) + '%';
+      }
+    });
+
+    let isSeeking = false;
+
+    function seekFromEvent(e) {
+      const rect = progressContainer.getBoundingClientRect();
+      const pct = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+      video.currentTime = pct * video.duration;
+    }
+
+    progressContainer.addEventListener('mousedown', (e) => { isSeeking = true; seekFromEvent(e); });
+    document.addEventListener('mousemove', (e) => {
+      if (isSeeking) seekFromEvent(e);
+      const rect = progressContainer.getBoundingClientRect();
+      if (e.clientY >= rect.top - 30 && e.clientY <= rect.bottom + 10 &&
+          e.clientX >= rect.left && e.clientX <= rect.right && video.duration) {
+        const pct = (e.clientX - rect.left) / rect.width;
+        timeTooltip.textContent = formatTime(pct * video.duration);
+        timeTooltip.style.left = (pct * 100) + '%';
+      }
+    });
+    document.addEventListener('mouseup', () => { isSeeking = false; });
+
+    // ── Volume ──
+    volumeSlider.addEventListener('input', () => {
+      video.volume = volumeSlider.value / 100;
+      video.muted = video.volume === 0;
+      updateVolumeIcon();
+    });
+
+    function toggleMute() {
+      video.muted = !video.muted;
+      if (!video.muted && video.volume === 0) video.volume = 0.5;
+      volumeSlider.value = video.muted ? 0 : video.volume * 100;
+      updateVolumeIcon();
+    }
+
+    function updateVolumeIcon() {
+      const muted = video.muted || video.volume === 0;
+      iconVolHigh.style.display = muted ? 'none' : 'block';
+      iconVolMute.style.display = muted ? 'block' : 'none';
+    }
+
+    // ── Fullscreen ──
+    function toggleFullscreen() {
+      if (document.fullscreenElement) document.exitFullscreen();
+      else wrapper.requestFullscreen();
+    }
+
+    document.addEventListener('fullscreenchange', () => {
+      const fs = !!document.fullscreenElement;
+      iconExpand.style.display = fs ? 'none' : 'block';
+      iconCompress.style.display = fs ? 'block' : 'none';
+    });
+
+    // ── Subtitles ──
+    let subtitlesEnabled = true;
+
+    function toggleSubtitles() {
+      subtitlesEnabled = !subtitlesEnabled;
+      btnSubtitles.classList.toggle('active', subtitlesEnabled);
+      for (let i = 0; i < video.textTracks.length; i++) {
+        video.textTracks[i].mode = subtitlesEnabled ? 'showing' : 'hidden';
+      }
+    }
+
+    let subtitleLoaded = false;
+    const subtitleUrl = '{{SUBTITLE_URL}}';
+    const subtitleLabel = '{{SUBTITLE_LABEL}}';
+
+    if (subtitleUrl) {
+      const checkSubs = setInterval(async () => {
+        if (subtitleLoaded) { clearInterval(checkSubs); return; }
+        try {
+          const res = await fetch(subtitleUrl, { method: 'HEAD' });
+          if (res.ok) {
+            subtitleLoaded = true;
+            clearInterval(checkSubs);
+            const track = document.createElement('track');
+            track.kind = 'subtitles';
+            track.src = subtitleUrl;
+            track.srclang = 'und';
+            track.label = subtitleLabel || 'Subtitles';
+            track.default = true;
+            video.appendChild(track);
+            if (video.textTracks.length > 0) video.textTracks[0].mode = 'showing';
+            btnSubtitles.classList.add('active');
+          }
+        } catch {}
+      }, 2000);
+      setTimeout(() => clearInterval(checkSubs), 60000);
+    }
+
+    // ── Seek indicator ──
+    let seekTimeout;
+    function showSeekIndicator(text) {
+      seekIndicator.textContent = text;
+      seekIndicator.classList.add('visible');
+      clearTimeout(seekTimeout);
+      seekTimeout = setTimeout(() => seekIndicator.classList.remove('visible'), 600);
+    }
+
+    // ── Keyboard shortcuts ──
+    function toggleHelp() { keyboardOverlay.classList.toggle('visible'); }
+
     document.addEventListener('keydown', (e) => {
-      if (e.key === 'f' || e.key === 'F') {
-        if (document.fullscreenElement) document.exitFullscreen();
-        else video.requestFullscreen();
+      if (e.target.tagName === 'INPUT') return;
+
+      if (e.key === '?') { toggleHelp(); return; }
+
+      if (keyboardOverlay.classList.contains('visible')) {
+        keyboardOverlay.classList.remove('visible');
+        return;
       }
-      if (e.key === ' ') {
-        e.preventDefault();
-        video.paused ? video.play() : video.pause();
+
+      switch (e.key) {
+        case 'f': case 'F': toggleFullscreen(); break;
+        case ' ':
+          e.preventDefault();
+          togglePlay();
+          break;
+        case 'ArrowRight':
+          e.preventDefault();
+          video.currentTime = Math.min(video.duration || 0, video.currentTime + 10);
+          showSeekIndicator('+10s');
+          break;
+        case 'ArrowLeft':
+          e.preventDefault();
+          video.currentTime = Math.max(0, video.currentTime - 10);
+          showSeekIndicator('-10s');
+          break;
+        case 'ArrowUp':
+          e.preventDefault();
+          video.volume = Math.min(1, video.volume + 0.1);
+          volumeSlider.value = video.volume * 100;
+          updateVolumeIcon();
+          break;
+        case 'ArrowDown':
+          e.preventDefault();
+          video.volume = Math.max(0, video.volume - 0.1);
+          volumeSlider.value = video.volume * 100;
+          updateVolumeIcon();
+          break;
+        case 'm': case 'M': toggleMute(); break;
+        case 'c': case 'C': toggleSubtitles(); break;
       }
-      if (e.key === 'ArrowRight') video.currentTime += 10;
-      if (e.key === 'ArrowLeft') video.currentTime -= 10;
-      if (e.key === 'ArrowUp') video.volume = Math.min(1, video.volume + 0.1);
-      if (e.key === 'ArrowDown') video.volume = Math.max(0, video.volume - 0.1);
     });
+
+    // ── Error retry ──
+    video.addEventListener('error', () => {
+      setTimeout(() => { video.load(); video.play().catch(() => {}); }, 2000);
+    });
+
+    // ── Utility ──
+    function formatTime(seconds) {
+      if (!seconds || !isFinite(seconds)) return '0:00';
+      const h = Math.floor(seconds / 3600);
+      const m = Math.floor((seconds % 3600) / 60);
+      const s = Math.floor(seconds % 60);
+      const pad = n => String(n).padStart(2, '0');
+      return h > 0 ? h + ':' + pad(m) + ':' + pad(s) : m + ':' + pad(s);
+    }
+
+    // ── Hide media details if empty ──
+    if (!document.getElementById('detailsTitle').textContent.trim()) {
+      document.getElementById('mediaDetails').classList.add('hidden');
+    }
+    if (!document.getElementById('creditDirector').textContent.trim()) {
+      document.getElementById('directorSection').style.display = 'none';
+    }
+    if (!document.getElementById('creditCast').textContent.trim()) {
+      document.getElementById('castSection').style.display = 'none';
+    }
+
+    // ── Cast ──
+    let castActive = false;
+    let castPollInterval = null;
+    const btnCast = document.getElementById('btnCast');
+    const castOverlay = document.getElementById('castOverlay');
+    const castDeviceList = document.getElementById('castDeviceList');
+    const castStatusBar = document.getElementById('castStatusBar');
+
+    function toggleCast() {
+      if (castActive) {
+        fetch('/cast/stop', { method: 'POST' }).then(() => {
+          castActive = false;
+          btnCast.classList.remove('active');
+          castStatusBar.classList.remove('visible');
+          if (castPollInterval) { clearInterval(castPollInterval); castPollInterval = null; }
+          // Resume local playback
+          video.play().catch(() => {});
+        }).catch(() => {});
+        return;
+      }
+      castOverlay.classList.add('visible');
+      loadCastDevices();
+    }
+
+    function closeCastOverlay() {
+      castOverlay.classList.remove('visible');
+    }
+
+    async function loadCastDevices() {
+      castDeviceList.innerHTML = '<div class="cast-loading">Searching for devices...</div>';
+      try {
+        const res = await fetch('/cast/devices');
+        const data = await res.json();
+        if (!data.devices || data.devices.length === 0) {
+          castDeviceList.innerHTML = '<div class="cast-empty">No devices found on your network.</div>';
+          return;
+        }
+        castDeviceList.innerHTML = '';
+        for (const dev of data.devices) {
+          const el = document.createElement('div');
+          el.className = 'cast-device-item';
+          el.innerHTML = '<span class="cast-device-name">' + escapeText(dev.name) + '</span>' +
+            '<span class="cast-device-type">' + (dev.protocol === 'dlna' ? 'DLNA' : 'Chromecast') + '</span>';
+          el.onclick = () => startCastToDevice(dev.id, dev.name);
+          castDeviceList.appendChild(el);
+        }
+      } catch {
+        castDeviceList.innerHTML = '<div class="cast-empty">Error discovering devices.</div>';
+      }
+    }
+
+    async function startCastToDevice(deviceId, deviceName) {
+      castDeviceList.innerHTML = '<div class="cast-loading">Connecting to ' + escapeText(deviceName) + '...</div>';
+      try {
+        const res = await fetch('/cast/start', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ deviceId }),
+        });
+        const data = await res.json();
+        if (data.ok) {
+          // Pause local playback to free bandwidth for TV
+          video.pause();
+          castActive = true;
+          castOverlay.classList.remove('visible');
+          btnCast.classList.add('active');
+          castStatusBar.textContent = 'Casting to ' + (data.device || deviceName);
+          castStatusBar.classList.add('visible');
+          castPollInterval = setInterval(async () => {
+            try {
+              const sRes = await fetch('/cast/status');
+              const sData = await sRes.json();
+              if (!sData.casting) {
+                clearInterval(castPollInterval);
+                castPollInterval = null;
+                castActive = false;
+                btnCast.classList.remove('active');
+                castStatusBar.classList.remove('visible');
+                video.play().catch(() => {});
+              }
+            } catch {}
+          }, 3000);
+        } else {
+          castDeviceList.innerHTML = '<div class="cast-empty">Failed: ' + escapeText(data.error || 'Unknown error') + '</div>';
+        }
+      } catch {
+        castDeviceList.innerHTML = '<div class="cast-empty">Connection failed.</div>';
+      }
+    }
+
+    function escapeText(str) {
+      const d = document.createElement('div');
+      d.textContent = str;
+      return d.innerHTML;
+    }
+
+    showControls();
   </script>
 </body>
 </html>

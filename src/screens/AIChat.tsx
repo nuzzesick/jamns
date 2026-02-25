@@ -55,7 +55,7 @@ export function AIChat({ nav }: AIChatProps) {
         }
       }
     }
-  });
+  }, { isActive: recSelectMode || loading });
 
   const handleSubmit = async (value: string) => {
     const trimmed = value.trim();

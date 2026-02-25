@@ -1,14 +1,14 @@
 import React, { useEffect, useState } from "react";
 import { Box, Text, useInput } from "ink";
-import { Spinner, ProviderList } from "../components/index.js";
-import { tmdb } from "../services/index.js";
+import { Spinner } from "../components/index.js";
+import { TorrentList } from "../components/TorrentList.js";
+import { tmdb, db } from "../services/index.js";
 import { torrentService } from "../services/torrent.service.js";
 import { formatRating, formatRuntime, truncate } from "../utils/format.js";
 import type { Navigation } from "../hooks/useNavigation.js";
 import type {
   MovieDetails,
   TvShowDetails,
-  WatchProviders,
   TorrentResult,
 } from "../types/index.js";
 
@@ -22,30 +22,50 @@ type Details = MovieDetails | TvShowDetails;
 
 export function MediaDetail({ nav, tmdbId, mediaType }: MediaDetailProps) {
   const [details, setDetails] = useState<Details | null>(null);
-  const [providers, setProviders] = useState<WatchProviders | null>(null);
   const [torrents, setTorrents] = useState<TorrentResult[]>([]);
   const [loading, setLoading] = useState(true);
   const [torrentLoading, setTorrentLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [imdbId, setImdbId] = useState<string | undefined>(undefined);
+  const [inWatchlist, setInWatchlist] = useState(false);
 
-  // Load details and providers
+  // Load details
   useEffect(() => {
     let cancelled = false;
     (async () => {
       try {
-        const [det, prov] = await Promise.all([
-          mediaType === "movie"
-            ? tmdb.getMovieDetails(tmdbId)
-            : tmdb.getTvShowDetails(tmdbId),
-          tmdb.getWatchProviders(tmdbId, mediaType),
-        ]);
+        const det = mediaType === "movie"
+          ? await tmdb.getMovieDetails(tmdbId)
+          : await tmdb.getTvShowDetails(tmdbId);
         if (!cancelled) {
           setDetails(det);
-          setProviders(prov);
           setLoading(false);
+          db.isInWatchlist(tmdbId).then((v) => { if (!cancelled) setInWatchlist(v); }).catch(() => {});
 
-          // Now search for torrents with the title info
-          searchTorrents(det);
+          if (mediaType === "tv") {
+            // For TV shows: fetch IMDB ID then auto-navigate to seasons
+            setTorrentLoading(false);
+            const tv = det as TvShowDetails;
+            let fetchedImdbId: string | undefined;
+            try {
+              const ext = await tmdb.getExternalIds(tmdbId, "tv");
+              if (ext.imdbId) fetchedImdbId = ext.imdbId;
+            } catch {}
+            if (!cancelled) {
+              if (fetchedImdbId) setImdbId(fetchedImdbId);
+              nav.push("seasonSelect", {
+                tmdbId,
+                showTitle: det.title,
+                seasons: tv.seasons,
+                imdbId: fetchedImdbId,
+              });
+            }
+          } else {
+            const movie = det as MovieDetails;
+            if (movie.imdbId) setImdbId(movie.imdbId);
+            // Only search torrents for movies
+            searchTorrents(det);
+          }
         }
       } catch (err: any) {
         if (!cancelled) {
@@ -60,16 +80,11 @@ export function MediaDetail({ nav, tmdbId, mediaType }: MediaDetailProps) {
 
   const searchTorrents = async (det: Details) => {
     try {
-      let results: TorrentResult[];
-      if (mediaType === "movie") {
-        const movie = det as MovieDetails;
-        results = await torrentService.searchMovie(det.title, {
-          year: det.year ?? undefined,
-          imdbId: movie.imdbId ?? undefined,
-        });
-      } else {
-        results = await torrentService.searchTv(det.title);
-      }
+      const movie = det as MovieDetails;
+      const results = await torrentService.searchMovie(det.title, {
+        year: det.year ?? undefined,
+        imdbId: movie.imdbId ?? undefined,
+      });
       setTorrents(results);
     } catch {
       // Torrent search failure is non-fatal
@@ -78,14 +93,39 @@ export function MediaDetail({ nav, tmdbId, mediaType }: MediaDetailProps) {
     }
   };
 
+  // When movie TorrentList is active, it handles its own Escape/b via onBack
+  const torrentListActive = mediaType === "movie" && !torrentLoading && torrents.length > 0;
+
   useInput((input, key) => {
-    if (key.escape || input === "b") {
+    if ((key.escape || input === "b") && !torrentListActive) {
       nav.pop();
     }
-    if (input === "t" && torrents.length > 0 && details) {
-      nav.push("qualitySelect", {
-        torrents,
-        mediaTitle: details.title,
+    if (input === "w" && details) {
+      if (inWatchlist) {
+        db.removeFromWatchlist(tmdbId, mediaType.toUpperCase() as "MOVIE" | "TV")
+          .then(() => setInWatchlist(false))
+          .catch(() => {});
+      } else {
+        db.addToWatchlist({
+          tmdbId,
+          mediaType: mediaType.toUpperCase() as "MOVIE" | "TV",
+          title: details.title,
+          posterPath: details.posterPath,
+          year: details.year ?? undefined,
+          overview: details.overview,
+        })
+          .then(() => setInWatchlist(true))
+          .catch(() => {});
+      }
+    }
+    // TV shows: Enter to browse seasons (if user came back from seasonSelect)
+    if (key.return && details && mediaType === "tv") {
+      const tv = details as TvShowDetails;
+      nav.push("seasonSelect", {
+        tmdbId,
+        showTitle: details.title,
+        seasons: tv.seasons,
+        imdbId,
       });
     }
   });
@@ -113,7 +153,6 @@ export function MediaDetail({ nav, tmdbId, mediaType }: MediaDetailProps) {
   const directors = details.credits.crew.filter((c) => c.job === "Director");
   const topCast = details.credits.cast.slice(0, 5);
 
-  // Summarize torrent quality tiers
   const qualitySummary = () => {
     if (torrentLoading) return null;
     if (torrents.length === 0) return null;
@@ -138,6 +177,7 @@ export function MediaDetail({ nav, tmdbId, mediaType }: MediaDetailProps) {
         <Text color={isMovie ? "blue" : "magenta"}>
           {" "}[{isMovie ? "MOVIE" : "TV"}]
         </Text>
+        {inWatchlist && <Text color="green"> [IN WATCHLIST]</Text>}
       </Box>
 
       {/* Metadata */}
@@ -184,63 +224,58 @@ export function MediaDetail({ nav, tmdbId, mediaType }: MediaDetailProps) {
         </Box>
       )}
 
-      {/* Watch Providers - LEGAL FIRST */}
-      <Box
-        flexDirection="column"
-        marginTop={1}
-        borderStyle="single"
-        borderColor="green"
-        paddingX={1}
-        paddingY={0}
-      >
-        <Text bold color="green">
-          Where to Watch (Legal)
-        </Text>
-        {providers && <ProviderList providers={providers} />}
-      </Box>
+      {/* Torrent Options — only for movies */}
+      {isMovie && (
+        <Box
+          flexDirection="column"
+          marginTop={1}
+          borderStyle="single"
+          borderColor={torrents.length > 0 ? "yellow" : "gray"}
+          paddingX={1}
+          paddingY={0}
+        >
+          <Text bold color={torrents.length > 0 ? "yellow" : undefined} dimColor={torrents.length === 0}>
+            Torrents{qualitySummary() ? ` — ${qualitySummary()}` : ""}
+          </Text>
+          {torrentLoading ? (
+            <Spinner label="Searching torrents..." />
+          ) : torrents.length === 0 ? (
+            <Text dimColor>No torrents found.</Text>
+          ) : (
+            <TorrentList
+              torrents={torrents}
+              onSelect={(torrent) => {
+                nav.push("subtitleLangSelect", {
+                  magnetUri: torrent.magnetUri,
+                  mediaTitle: details.title,
+                  quality: torrent.quality,
+                  imdbId,
+                  tmdbId,
+                  mediaType,
+                });
+              }}
+              onBack={() => nav.pop()}
+              maxVisible={5}
+            />
+          )}
+        </Box>
+      )}
 
-      {/* Torrent Options */}
-      <Box
-        flexDirection="column"
-        marginTop={1}
-        borderStyle="single"
-        borderColor={torrents.length > 0 ? "yellow" : "gray"}
-        paddingX={1}
-        paddingY={0}
-      >
-        <Text bold color={torrents.length > 0 ? "yellow" : undefined} dimColor={torrents.length === 0}>
-          Torrent Options
-        </Text>
-        {torrentLoading ? (
-          <Spinner label="Searching torrents..." />
-        ) : torrents.length === 0 ? (
-          <Text dimColor>No torrents found.</Text>
-        ) : (
-          <Box flexDirection="column">
-            <Text>
-              {torrents.length} torrent{torrents.length !== 1 ? "s" : ""} found
-              {qualitySummary() ? ` - ${qualitySummary()}` : ""}
-            </Text>
-            {/* Show top 3 as preview */}
-            {torrents.slice(0, 3).map((t, i) => (
-              <Box key={t.infoHash || i} paddingLeft={1}>
-                <Text dimColor>
-                  {t.quality !== "unknown" ? `[${t.quality}]` : ""} {truncate(t.title, 50)} - {t.seeds} seeds - {t.size}
-                </Text>
-              </Box>
-            ))}
-            {torrents.length > 3 && (
-              <Text dimColor>  ...and {torrents.length - 3} more</Text>
-            )}
-          </Box>
-        )}
-      </Box>
+      {/* TV: seasons prompt (shown if user navigates back from seasonSelect) */}
+      {!isMovie && tvShow && (
+        <Box marginTop={1}>
+          <Text color="cyan">
+            {tvShow.numberOfSeasons} season{tvShow.numberOfSeasons !== 1 ? "s" : ""} available — press Enter to browse
+          </Text>
+        </Box>
+      )}
 
       {/* Controls */}
       <Box marginTop={1}>
         <Text dimColor>
-          Esc to go back
-          {torrents.length > 0 ? " | t to browse torrents" : ""}
+          Esc to go back | w {inWatchlist ? "remove from" : "add to"} watchlist
+          {!isMovie ? " | Enter to browse seasons" : ""}
+          {isMovie && torrents.length > 0 ? " | j/k navigate, Enter to stream" : ""}
         </Text>
       </Box>
     </Box>

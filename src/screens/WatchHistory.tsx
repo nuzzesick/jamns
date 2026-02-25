@@ -34,7 +34,7 @@ export function WatchHistory({ nav }: WatchHistoryProps) {
     (async () => {
       try {
         if (!db.isAvailable()) {
-          setError("Database not configured. Set DATABASE_URL in ~/.jamns/.env");
+          setError("Database service unavailable");
           setLoading(false);
           return;
         }

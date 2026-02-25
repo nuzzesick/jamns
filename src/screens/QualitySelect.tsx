@@ -8,9 +8,14 @@ interface QualitySelectProps {
   nav: Navigation;
   torrents: TorrentResult[];
   mediaTitle: string;
+  imdbId?: string;
+  tmdbId?: number;
+  mediaType?: "movie" | "tv";
+  season?: number;
+  episode?: number;
 }
 
-export function QualitySelect({ nav, torrents, mediaTitle }: QualitySelectProps) {
+export function QualitySelect({ nav, torrents, mediaTitle, imdbId, tmdbId, mediaType, season, episode }: QualitySelectProps) {
   // Group by quality for display headers
   const groups: Record<string, TorrentResult[]> = {};
   for (const t of torrents) {
@@ -37,11 +42,15 @@ export function QualitySelect({ nav, torrents, mediaTitle }: QualitySelectProps)
       <TorrentList
         torrents={torrents}
         onSelect={(torrent) => {
-          nav.push("player", {
+          nav.push("subtitleLangSelect", {
             magnetUri: torrent.magnetUri,
             mediaTitle,
             quality: torrent.quality,
-            torrent,
+            imdbId,
+            tmdbId,
+            mediaType,
+            season,
+            episode,
           });
         }}
         onBack={() => nav.pop()}

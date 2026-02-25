@@ -14,7 +14,11 @@ if (existsSync(envPath)) {
     const eqIdx = trimmed.indexOf("=");
     if (eqIdx === -1) continue;
     const key = trimmed.slice(0, eqIdx).trim();
-    const val = trimmed.slice(eqIdx + 1).trim();
+    let val = trimmed.slice(eqIdx + 1).trim();
+    // Strip surrounding quotes
+    if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) {
+      val = val.slice(1, -1);
+    }
     if (!process.env[key]) process.env[key] = val;
   }
 }
@@ -27,11 +31,12 @@ function env(key: string, required = true): string {
   return val ?? "";
 }
 
+// --- Shared keys (embedded, overridable via env) ---
+export const TMDB_API_KEY = process.env.TMDB_API_KEY || "95cb0679554dbb5f6e426368c53769d1";
+
 export interface Config {
   tmdbApiKey: string;
   anthropicApiKey: string;
-  databaseUrl: string;
-  directUrl: string;
   openSubtitlesApiKey: string;
   openSubtitlesUsername: string;
   openSubtitlesPassword: string;
@@ -45,10 +50,8 @@ export function getConfig(): Config {
   if (_config) return _config;
 
   _config = {
-    tmdbApiKey: env("TMDB_API_KEY"),
+    tmdbApiKey: TMDB_API_KEY,
     anthropicApiKey: env("ANTHROPIC_API_KEY"),
-    databaseUrl: env("DATABASE_URL"),
-    directUrl: env("DIRECT_URL"),
     openSubtitlesApiKey: env("OPENSUBTITLES_API_KEY", false),
     openSubtitlesUsername: env("OPENSUBTITLES_USERNAME", false),
     openSubtitlesPassword: env("OPENSUBTITLES_PASSWORD", false),
@@ -60,12 +63,7 @@ export function getConfig(): Config {
 }
 
 export function getMissingKeys(): string[] {
-  const required = [
-    "TMDB_API_KEY",
-    "ANTHROPIC_API_KEY",
-    "DATABASE_URL",
-    "DIRECT_URL",
-  ];
+  const required = ["ANTHROPIC_API_KEY"];
   return required.filter((k) => !process.env[k]);
 }
 

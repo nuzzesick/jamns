@@ -1,5 +1,5 @@
 import { scrapers } from "../scrapers/index.js";
-import { extractInfoHash } from "../utils/quality.js";
+import { extractInfoHash, titleWordOverlap, hasTvEpisodePattern } from "../utils/quality.js";
 import type { TorrentResult, TorrentsByQuality } from "../types/index.js";
 
 function dedup(results: TorrentResult[]): TorrentResult[] {
@@ -56,8 +56,18 @@ export const torrentService = {
     }
 
     const unique = dedup(merged);
-    unique.sort((a, b) => b.score - a.score);
-    return unique;
+
+    // Post-search filtering: remove torrents that don't match the title
+    // Try strict (50% overlap), then relaxed (30%), never fall back to unfiltered
+    let filtered = unique.filter(r => titleWordOverlap(title, r.title) >= 0.5);
+    if (filtered.length === 0) {
+      filtered = unique.filter(r => titleWordOverlap(title, r.title) >= 0.3);
+    }
+    for (const r of filtered) {
+      r.score += Math.round(titleWordOverlap(title, r.title) * 50);
+    }
+    filtered.sort((a, b) => b.score - a.score);
+    return filtered;
   },
 
   async searchTv(
@@ -66,12 +76,8 @@ export const torrentService = {
   ): Promise<TorrentResult[]> {
     const enabledScrapers = scrapers.filter((s) => s.enabled);
 
-    // For EZTV, pass IMDB ID as query if available
     const allResults = await Promise.allSettled(
-      enabledScrapers.map((s) => {
-        const query = s.name === "EZTV" && opts?.imdbId ? opts.imdbId : title;
-        return s.searchTv(query, opts);
-      }),
+      enabledScrapers.map((s) => s.searchTv(title, opts)),
     );
 
     const merged: TorrentResult[] = [];
@@ -82,8 +88,31 @@ export const torrentService = {
     }
 
     const unique = dedup(merged);
-    unique.sort((a, b) => b.score - a.score);
-    return unique;
+
+    // Post-search filtering: title overlap + episode pattern for TV
+    // Try strict (50%), then relaxed (30%), never fall back to unfiltered
+    let filtered = unique.filter(r => {
+      if (titleWordOverlap(title, r.title) < 0.5) return false;
+      if (opts?.season !== undefined || opts?.episode !== undefined) {
+        if (!hasTvEpisodePattern(r.title, opts?.season, opts?.episode)) return false;
+      }
+      return true;
+    });
+    if (filtered.length === 0) {
+      // Relaxed: lower title threshold, still require episode pattern
+      filtered = unique.filter(r => {
+        if (titleWordOverlap(title, r.title) < 0.3) return false;
+        if (opts?.season !== undefined || opts?.episode !== undefined) {
+          if (!hasTvEpisodePattern(r.title, opts?.season, opts?.episode)) return false;
+        }
+        return true;
+      });
+    }
+    for (const r of filtered) {
+      r.score += Math.round(titleWordOverlap(title, r.title) * 50);
+    }
+    filtered.sort((a, b) => b.score - a.score);
+    return filtered;
   },
 
   groupByQuality,

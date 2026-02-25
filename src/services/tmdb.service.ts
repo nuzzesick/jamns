@@ -33,13 +33,13 @@ async function tmdbFetch<T>(path: string, params: Record<string, string> = {}): 
   if (cached) return cached;
 
   const url = new URL(`${BASE_URL}${path}`);
+  url.searchParams.set("api_key", getConfig().tmdbApiKey);
   for (const [k, v] of Object.entries(params)) {
     url.searchParams.set(k, v);
   }
 
   const res = await fetch(url.toString(), {
     headers: {
-      Authorization: `Bearer ${getConfig().tmdbApiKey}`,
       "Content-Type": "application/json",
     },
   });
@@ -255,6 +255,16 @@ export const tmdb = {
       `/genre/${mediaType}/list`,
     );
     return data.genres;
+  },
+
+  async getExternalIds(
+    tmdbId: number,
+    mediaType: "movie" | "tv",
+  ): Promise<{ imdbId?: string }> {
+    const data = await tmdbFetch<{ imdb_id?: string }>(
+      `/${mediaType}/${tmdbId}/external_ids`,
+    );
+    return { imdbId: data.imdb_id ?? undefined };
   },
 
   getImageUrl(path: string | null, size = "w500"): string {

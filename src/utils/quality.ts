@@ -54,3 +54,61 @@ export function extractInfoHash(magnetUri: string): string {
   if (b32) return b32[1].toLowerCase();
   return magnetUri;
 }
+
+// --- Torrent title matching utilities ---
+
+const NOISE_WORDS = new Set([
+  "the", "a", "an", "and", "of", "in", "to", "for", "is", "on", "at", "by", "or",
+]);
+
+export function normalizeTorrentTitle(title: string): string {
+  return title
+    .toLowerCase()
+    .replace(/[._\-]/g, " ")
+    .replace(/[^a-z0-9\s]/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+export function titleWordOverlap(searchTitle: string, torrentTitle: string): number {
+  const normSearch = normalizeTorrentTitle(searchTitle);
+  const normTorrent = normalizeTorrentTitle(torrentTitle);
+  const searchWords = normSearch.split(" ").filter(w => w.length >= 2 && !NOISE_WORDS.has(w));
+  if (searchWords.length === 0) return 1;
+  const matched = searchWords.filter(w => normTorrent.includes(w));
+  return matched.length / searchWords.length;
+}
+
+export function hasTvEpisodePattern(torrentTitle: string, season?: number, episode?: number): boolean {
+  const norm = torrentTitle.toLowerCase();
+  if (season !== undefined && episode !== undefined) {
+    const s = String(season).padStart(2, "0");
+    const e = String(episode).padStart(2, "0");
+    // Exact episode match
+    if (
+      norm.includes(`s${s}e${e}`) ||
+      norm.includes(`s${season}e${episode}`) ||
+      norm.includes(`${season}x${e}`)
+    ) return true;
+    // Season packs contain all episodes — accept them too
+    if (isSeasonPack(norm, season)) return true;
+    return false;
+  }
+  if (season !== undefined) {
+    const s = String(season).padStart(2, "0");
+    return norm.includes(`s${s}`) || norm.includes(`season ${season}`) || norm.includes(`season.${season}`);
+  }
+  return true;
+}
+
+function isSeasonPack(norm: string, season: number): boolean {
+  const s = String(season).padStart(2, "0");
+  // "S01 Complete", "S01.Complete", "Season 1 Complete", "S01" without any E##
+  const hasSeasonTag = norm.includes(`s${s}`) || norm.includes(`season ${season}`) || norm.includes(`season.${season}`);
+  if (!hasSeasonTag) return false;
+  // Must NOT have a specific episode — it's a pack
+  const hasEpisode = /s\d{1,2}e\d{1,2}|\d{1,2}x\d{2}/i.test(norm);
+  if (hasEpisode) return false;
+  // Extra signals: "complete", "full", or just "S01" alone (common for packs)
+  return true;
+}

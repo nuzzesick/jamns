@@ -52,6 +52,14 @@ interface WatchHistoryContext {
 }
 
 export const aiService = {
+  isAvailable(): boolean {
+    try {
+      return !!getConfig().anthropicApiKey;
+    } catch {
+      return false;
+    }
+  },
+
   async interpretSearch(
     userQuery: string,
     watchHistory: WatchHistoryContext[] = [],
@@ -145,8 +153,13 @@ Only include this JSON if you're making specific recommendations. If just chatti
 
       return { response: cleanResponse, recommendations };
     } catch (err: any) {
+      const msg = err.message ?? "Unknown error";
+      const isCredits = msg.includes("credit") || msg.includes("balance") || msg.includes("billing") || err.status === 402;
+      const hint = isCredits
+        ? "Your Anthropic API key has no credits. Add credits at https://console.anthropic.com/settings/billing"
+        : msg;
       return {
-        response: `Sorry, I couldn't process that. ${err.message ?? "Unknown error"}`,
+        response: `AI unavailable: ${hint}`,
         recommendations: [],
       };
     }

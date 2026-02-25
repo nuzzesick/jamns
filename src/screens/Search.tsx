@@ -15,16 +15,18 @@ export function Search({ nav }: SearchProps) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  useInput((input, key) => {
-    if ((key.escape || (input === "b" && !query)) && !loading) {
+  // Only listen for escape when TextInput isn't active (i.e. during loading)
+  useInput((_input, key) => {
+    if (key.escape) {
       nav.pop();
     }
-  });
+  }, { isActive: loading });
 
   const handleSubmit = async (value: string) => {
     const trimmed = value.trim();
     if (!trimmed) return;
 
+    setQuery(trimmed);
     setLoading(true);
     setError(null);
 
@@ -54,6 +56,7 @@ export function Search({ nav }: SearchProps) {
           </Text>
           <TextInput
             placeholder="Type a movie or show name..."
+            onChange={setQuery}
             onSubmit={handleSubmit}
           />
         </Box>
